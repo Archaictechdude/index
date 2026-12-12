@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Focus Feed</title>
+<meta name="theme-color" content="#1f6f78">
+<style>
+:root{--bg:#eef2f4;--card:#fff;--ink:#1f2a33;--mute:#5d6b76;--line:#d5dde2;--accent:#1f6f78;--accent-ink:#fff;--warm:#b9791f;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#121a20;--card:#1a242c;--ink:#e6edf1;--mute:#9aabb6;--line:#2c3a44;--accent:#5fb6bf;--accent-ink:#0b1a1d;--warm:#e0a95a;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 16px 96px}
+h1{font:600 1.35rem Georgia,"Times New Roman",serif;margin:8px 0 12px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.chip{border:1px solid var(--line);background:transparent;color:var(--mute);padding:8px 14px;border-radius:999px;font:inherit;font-size:.9rem;min-height:40px}
+.chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.topic{color:var(--accent);font-size:.85rem;font-weight:600;margin:0 0 4px}
+.card h2{font:600 1.6rem/1.2 Georgia,"Times New Roman",serif;margin:0 0 4px}
+.desc{color:var(--mute);margin:0 0 14px;font-size:.95rem}
+.body{font:1.12rem/1.65 Georgia,"Times New Roman",serif;margin:0 0 14px}
+.src{color:var(--accent);font-size:.9rem}
+.bar{display:flex;align-items:center;gap:14px;margin-top:18px}
+.ring{width:56px;height:56px;flex:none}
+.ring circle{fill:none;stroke-width:5}
+.ring .t{stroke:var(--line)}
+.ring .p{stroke:var(--accent);stroke-linecap:round;transition:stroke .3s}
+.ring.full .p{stroke:var(--warm)}
+.ring text{fill:var(--ink);font:600 13px system-ui,sans-serif}
+.hint{color:var(--mute);font-size:.85rem;flex:1}
+.btns{display:flex;gap:10px;margin-top:14px}
+button{font:inherit;cursor:pointer}
+.btn{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink);font-weight:600}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+:focus-visible{outline:3px solid var(--warm);outline-offset:2px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;min-height:56px;border:0;background:transparent;color:var(--mute);font-weight:600}
+nav button[aria-selected=true]{color:var(--accent);box-shadow:inset 0 3px 0 var(--accent)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.stat b{display:block;font:600 1.7rem Georgia,serif}
+.stat span{color:var(--mute);font-size:.85rem}
+.row{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.muted{color:var(--mute)}
+h3{font:600 1.05rem Georgia,serif;margin:20px 0 6px}
+.err{padding:20px;text-align:center}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav role="tablist" aria-label="Sections">
+  <button role="tab" id="tab-feed" aria-selected="true">Feed</button>
+  <button role="tab" id="tab-stats" aria-selected="false">My focus</button>
+</nav>
+<script>
+const TOPICS={
+  thoughts:{name:"Thought control",titles:["Metacognition","Cognitive restructuring","Cognitive distortion","Mindfulness","Rumination (psychology)","Cognitive behavioral therapy","Acceptance and commitment therapy","Emotion regulation","Stoicism","Meditation","Attentional control","Automatic negative thoughts","Thought suppression","Cognitive flexibility"]},
+  curiosity:{name:"Curiosity",titles:["Curiosity","Intrinsic motivation","Flow (psychology)","Openness to experience","Socratic method","Neuroplasticity","Play (activity)","Wonder (emotion)","Learning","Beginner's mind","Mindset","Exploration","Information gap theory"]},
+  self:{name:"Self-image",titles:["Self-image","Self-esteem","Self-compassion","Self-efficacy","Self-concept","Impostor syndrome","Positive psychology","Self-determination theory","Locus of control","Self-affirmation","Character strengths and virtues","Self-perception theory"]}
+};
+const $=s=>document.querySelector(s);
+const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let events=load("ff_events",[]),seen=load("ff_seen",[]),active=load("ff_active",Object.keys(TOPICS));
+let queue=[],cur=null,dwell=0,last=performance.now(),expected=20000,view="feed",loading=false;
+
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+function buildQueue(){
+  let all=[];
+  active.forEach(k=>TOPICS[k].titles.forEach(t=>{if(!seen.includes(t))all.push({topic:k,title:t})}));
+  if(!all.length&&active.length){seen=[];save("ff_seen",seen);active.forEach(k=>TOPICS[k].titles.forEach(t=>all.push({topic:k,title:t})))}
+  queue=shuffle(all);
+}
+async function nextCard(){
+  if(loading)return;loading=true;cur=null;render();
+  while(queue.length){
+    const it=queue.shift();
+    try{
+      const r=await fetch("https://en.wikipedia.org/api/rest_v1/page/summary/"+encodeURIComponent(it.title.replace(/ /g,"_")));
+      if(!r.ok)continue;
+      const d=await r.json();
+      if(!d.extract||d.type==="disambiguation")continue;
+      cur={...it,heading:d.title,desc:d.description||"",text:d.extract,url:d.content_urls&&d.content_urls.desktop?d.content_urls.desktop.page:"https://en.wikipedia.org/wiki/"+encodeURIComponent(it.title.replace(/ /g,"_"))};
+      const words=cur.text.split(/\s+/).length;
+      expected=Math.max(8000,Math.round(words/3.3*1000));
+      dwell=0;last=performance.now();loading=false;render();return;
+    }catch(e){loading=false;cur=null;view==="feed"&&($("#app").innerHTML='<div class="card err"><p>Couldn’t load the next card. Check your connection.</p><div class="btns"><button class="btn main" id="retry">Try again</button></div></div>');$("#retry").onclick=()=>{queue.unshift(it);nextCard()};return}
+  }
+  loading=false;buildQueue();if(!queue.length){render();return}nextCard();
+}
+function finish(action){
+  if(!cur)return;
+  let a=action;
+  if(a==="done"&&dwell<expected*0.4)a="skimmed";
+  events.push({t:Date.now(),topic:cur.topic,title:cur.heading,ms:Math.round(dwell),action:a,exp:expected});
+  seen.push(cur.title);save("ff_events",events);save("ff_seen",seen);
+  nextCard();
+}
+function render(){
+  document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b.id==="tab-"+view));
+  $("#app").innerHTML=view==="feed"?feedHTML():statsHTML();
+  if(view==="feed")bindFeed();
+}
+function feedHTML(){
+  const chips=Object.entries(TOPICS).map(([k,v])=>`<button class="chip" data-k="${k}" aria-pressed="${active.includes(k)}">${v.name}</button>`).join("");
+  let card;
+  if(loading)card='<div class="card err muted">Finding something worth reading…</div>';
+  else if(!cur)card='<div class="card err muted">Pick at least one topic above to start your feed.</div>';
+  else card=`<article class="card"><p class="topic">${TOPICS[cur.topic].name}</p><h2>${esc(cur.heading)}</h2><p class="desc">${esc(cur.desc)}</p><p class="body">${esc(cur.text)}</p><a class="src" href="${cur.url}" target="_blank" rel="noopener">Read the full article on Wikipedia</a>
+  <div class="bar"><svg class="ring" id="ring" viewBox="0 0 56 56" role="img" aria-label="Time on this card"><circle class="t" cx="28" cy="28" r="23"/><circle class="p" id="arc" cx="28" cy="28" r="23" transform="rotate(-90 28 28)" stroke-dasharray="144.5" stroke-dashoffset="144.5"/><text id="sec" x="28" y="33" text-anchor="middle">0s</text></svg><div class="hint">The ring fills as you spend time reading. It only counts while this screen is open.</div></div>
+  <div class="btns"><button class="btn" id="skip">Skip</button><button class="btn main" id="done">Finished</button></div></article>`;
+  return `<h1>Focus Feed</h1><div class="chips" role="group" aria-label="Topics">${chips}</div>${card}`;
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function bindFeed(){
+  document.querySelectorAll(".chip").forEach(b=>b.onclick=()=>{
+    const k=b.dataset.k;active=active.includes(k)?active.filter(x=>x!==k):[...active,k];save("ff_active",active);
+    buildQueue();cur=null;active.length?nextCard():render();
+  });
+  const s=$("#skip"),d=$("#done");if(s)s.onclick=()=>finish("skipped");if(d)d.onclick=()=>finish("done");
+}
+setInterval(()=>{
+  const now=performance.now();
+  if(document.visibilityState==="visible"&&cur&&view==="feed")dwell+=now-last;
+  last=now;
+  const arc=$("#arc");if(arc){const p=Math.min(1,dwell/expected);arc.setAttribute("stroke-dashoffset",144.5*(1-p));$("#ring").classList.toggle("full",p>=1);$("#sec").textContent=Math.round(dwell/1000)+"s"}
+},250);
+
+function statsHTML(){
+  if(!events.length)return '<h1>My focus</h1><div class="card err muted">Nothing tracked yet. Read a few cards and your patterns will show up here.</div>';
+  const n=events.length,avg=events.reduce((a,e)=>a+e.ms,0)/n/1000;
+  const fin=events.filter(e=>e.action==="done").length,skim=events.filter(e=>e.action==="skimmed").length,skp=events.filter(e=>e.action==="skipped").length;
+  const longest=Math.max(...events.map(e=>e.ms))/1000;
+  const byTopic=Object.entries(TOPICS).map(([k,v])=>{const ev=events.filter(e=>e.topic===k);return ev.length?`<div class="row"><span>${v.name}</span><span class="muted">${ev.length} cards · avg ${Math.round(ev.reduce((a,e)=>a+e.ms,0)/ev.length/1000)}s · ${Math.round(100*ev.filter(e=>e.action==="done").length/ev.length)}% finished</span></div>`:""}).join("");
+  const parts=[["Early morning",5,9],["Late morning",9,12],["Afternoon",12,17],["Evening",17,22],["Night",22,29]];
+  const byPart=parts.map(([nm,a,b])=>{const ev=events.filter(e=>{let h=new Date(e.t).getHours();if(h<5)h+=24;return h>=a&&h<b});return ev.length?`<div class="row"><span>${nm}</span><span class="muted">${ev.length} cards · ${Math.round(100*ev.filter(e=>e.action==="done").length/ev.length)}% finished</span></div>`:""}).join("");
+  const recent=events.slice(-6).reverse().map(e=>`<div class="row"><span>${esc(e.title)}</span><span class="muted">${e.action} · ${Math.round(e.ms/1000)}s</span></div>`).join("");
+  return `<h1>My focus</h1><div class="grid"><div class="stat"><b>${n}</b><span>cards seen</span></div><div class="stat"><b>${Math.round(avg)}s</b><span>average time per card</span></div><div class="stat"><b>${Math.round(100*fin/n)}%</b><span>finished (${skim} skimmed, ${skp} skipped)</span></div><div class="stat"><b>${Math.round(longest)}s</b><span>longest single focus</span></div></div>
+  <h3>By topic</h3>${byTopic}<h3>By time of day</h3>${byPart}<h3>Recent</h3>${recent}
+  <p class="muted" style="font-size:.85rem;margin-top:20px">Everything is stored only on this phone, in this browser.</p>`;
+}
+$("#tab-feed").onclick=()=>{view="feed";last=performance.now();render()};
+$("#tab-stats").onclick=()=>{view="stats";render()};
+
+// installable manifest
+try{
+  const icon="data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" fill="#1f6f78"/><circle cx="96" cy="96" r="52" fill="none" stroke="#fff" stroke-width="14"/><circle cx="96" cy="96" r="14" fill="#fff"/></svg>');
+  const m={name:"Focus Feed",short_name:"Focus",display:"standalone",start_url:location.href,background_color:"#eef2f4",theme_color:"#1f6f78",icons:[{src:icon,sizes:"192x192",type:"image/svg+xml",purpose:"any"}]};
+  const l=document.createElement("link");l.rel="manifest";l.href=URL.createObjectURL(new Blob([JSON.stringify(m)],{type:"application/manifest+json"}));document.head.appendChild(l);
+}catch(e){}
+
+buildQueue();active.length?nextCard():render();
+</script>
+</body>
+</html>
