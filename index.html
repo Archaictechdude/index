@@ -21,6 +21,8 @@ h1{font:600 1.35rem Georgia,"Times New Roman",serif;margin:8px 0 12px}
 .desc{color:var(--mute);margin:0 0 14px;font-size:.95rem}
 .body{font:1.12rem/1.65 Georgia,"Times New Roman",serif;margin:0 0 14px}
 .src{color:var(--accent);font-size:.9rem}
+.sec{font:600 1.15rem Georgia,"Times New Roman",serif;margin:20px 0 6px;color:var(--accent)}
+.deeper{width:100%;margin:4px 0 14px}
 .bar{display:flex;align-items:center;gap:14px;margin-top:18px}
 .ring{width:56px;height:56px;flex:none}
 .ring circle{fill:none;stroke-width:5}
@@ -60,6 +62,11 @@ const TOPICS={
   curiosity:{name:"Curiosity",titles:["Curiosity","Intrinsic motivation","Flow (psychology)","Openness to experience","Socratic method","Neuroplasticity","Play (activity)","Wonder (emotion)","Learning","Beginner's mind","Mindset","Exploration","Information gap theory"]},
   self:{name:"Self-image",titles:["Self-image","Self-esteem","Self-compassion","Self-efficacy","Self-concept","Impostor syndrome","Positive psychology","Self-determination theory","Locus of control","Self-affirmation","Character strengths and virtues","Self-perception theory"]}
 };
+const Q={
+  thoughts:["cognitive restructuring","metacognition","rumination psychology","mindfulness techniques","cognitive bias","emotion regulation","stoic philosophy","attention control","cognitive behavioral therapy"],
+  curiosity:["curiosity psychology","intrinsic motivation","creativity","learning theory","scientific method","sense of wonder","exploration","play psychology","critical thinking"],
+  self:["self-esteem","self-compassion","self-efficacy","identity psychology","resilience psychology","growth mindset","personal values","self-concept","positive psychology"]
+};
 const $=s=>document.querySelector(s);
 const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
@@ -73,28 +80,92 @@ function buildQueue(){
   if(!all.length&&active.length){seen=[];save("ff_seen",seen);active.forEach(k=>TOPICS[k].titles.forEach(t=>all.push({topic:k,title:t})))}
   queue=shuffle(all);
 }
+const SKIP=/^(See also|References|External links|Further reading|Notes|Bibliography|Sources|Citations|Footnotes)$/i;
+const API="https://en.wikipedia.org/w/api.php?format=json&origin=*&";
+const paras=t=>t.split(/\n+/).map(x=>x.trim()).filter(Boolean).map(p=>`<p class="body">${esc(p)}</p>`).join("");
+const chunkHTML=c=>(c.h?`<h4 class="sec">${esc(c.h)}</h4>`:"")+paras(c.t);
+function parseArticle(txt){
+  const secs=[];let h="",buf=[];
+  const push=()=>{const t=buf.join("\n").trim();if(t)secs.push({h,t});buf=[]};
+  for(const ln of txt.split("\n")){const m=ln.match(/^(={2,})\s*(.+?)\s*\1\s*$/);if(m){push();h=m[2]}else buf.push(ln)}
+  push();return secs;
+}
+function chunkify(secs){
+  const out=[];
+  secs.filter((x,i)=>!(i===0&&x.h===""))
+    .forEach(sec=>{
+      if(SKIP.test(sec.h))return;
+      let g="",first=true;
+      const flush=()=>{if(g.length>150){out.push({h:first?sec.h:"",t:g.trim()});first=false}g=""};
+      sec.t.split(/\n+/).map(x=>x.trim()).filter(Boolean).forEach(p=>{g+=p+"\n\n";if(g.length>1000)flush()});
+      flush();
+    });
+  return out.slice(0,10);
+}
+function introOf(secs,fallback){
+  const t=secs.length&&secs[0].h===""?secs[0].t:fallback,out=[];let n=0;
+  for(const p of t.split(/\n+/).map(x=>x.trim()).filter(Boolean)){out.push(p);n+=p.length;if(n>1100||out.length>=3)break}
+  return out.join("\n");
+}
+function recalc(){
+  const w=(cur.intro+" "+cur.chunks.slice(0,cur.shown).map(c=>c.t).join(" ")).split(/\s+/).length;
+  expected=Math.max(8000,Math.round(w/3.3*1000));
+}
+async function refill(){
+  const add=[];
+  await Promise.all(active.map(async k=>{
+    const q=Q[k][Math.floor(Math.random()*Q[k].length)],off=Math.floor(Math.random()*40);
+    try{
+      const d=await (await fetch(API+"action=query&list=search&srlimit=12&sroffset="+off+"&srsearch="+encodeURIComponent(q))).json();
+      ((d.query&&d.query.search)||[]).forEach(x=>{if(!/^(List|Index|Outline) of/.test(x.title))add.push({topic:k,title:x.title})});
+    }catch(e){}
+  }));
+  const have=new Set([...seen,...queue.map(i=>i.title)]);
+  queue.push(...add.filter(i=>!have.has(i.title)&&have.add(i.title)));
+  shuffle(queue);
+}
+function showErr(it){
+  loading=false;cur=null;
+  if(view==="feed"){$("#app").innerHTML='<div class="card err"><p>Couldn’t load the next card. Check your connection.</p><div class="btns"><button class="btn main" id="retry">Try again</button></div></div>';$("#retry").onclick=()=>{if(it)queue.unshift(it);nextCard()}}
+}
 async function nextCard(){
   if(loading)return;loading=true;cur=null;render();
-  while(queue.length){
-    const it=queue.shift();
+  let tries=0,it=null;
+  while(true){
     try{
-      const r=await fetch("https://en.wikipedia.org/api/rest_v1/page/summary/"+encodeURIComponent(it.title.replace(/ /g,"_")));
-      if(!r.ok)continue;
-      const d=await r.json();
-      if(!d.extract||d.type==="disambiguation")continue;
-      cur={...it,heading:d.title,desc:d.description||"",text:d.extract,url:d.content_urls&&d.content_urls.desktop?d.content_urls.desktop.page:"https://en.wikipedia.org/wiki/"+encodeURIComponent(it.title.replace(/ /g,"_"))};
-      const words=cur.text.split(/\s+/).length;
-      expected=Math.max(8000,Math.round(words/3.3*1000));
-      dwell=0;last=performance.now();loading=false;render();return;
-    }catch(e){loading=false;cur=null;view==="feed"&&($("#app").innerHTML='<div class="card err"><p>Couldn’t load the next card. Check your connection.</p><div class="btns"><button class="btn main" id="retry">Try again</button></div></div>');$("#retry").onclick=()=>{queue.unshift(it);nextCard()};return}
+      if(queue.length<30)await refill();
+      if(!queue.length){buildQueue();if(!queue.length){loading=false;render();return}}
+      if(++tries>25){showErr(null);return}
+      it=queue.shift();
+      const enc=encodeURIComponent(it.title.replace(/ /g,"_"));
+      const [s,a]=await Promise.all([
+        fetch("https://en.wikipedia.org/api/rest_v1/page/summary/"+enc).then(r=>r.ok?r.json():null),
+        fetch(API+"action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&titles="+encodeURIComponent(it.title)).then(r=>r.json()).catch(()=>null)
+      ]);
+      if(!s||!s.extract||s.type==="disambiguation")continue;
+      let secs=[];
+      try{secs=parseArticle(Object.values(a.query.pages)[0].extract||"")}catch(e){}
+      const chunks=chunkify(secs);
+      if(!chunks.length&&s.extract.length<350)continue;
+      cur={...it,heading:s.title,desc:s.description||"",intro:introOf(secs,s.extract),chunks,shown:0,
+        url:s.content_urls&&s.content_urls.desktop?s.content_urls.desktop.page:"https://en.wikipedia.org/wiki/"+enc};
+      recalc();dwell=0;last=performance.now();loading=false;render();return;
+    }catch(e){showErr(it);return}
   }
-  loading=false;buildQueue();if(!queue.length){render();return}nextCard();
+}
+function goDeeper(){
+  if(!cur||cur.shown>=cur.chunks.length)return;
+  const c=cur.chunks[cur.shown++];
+  $("#more").insertAdjacentHTML("beforeend",chunkHTML(c));
+  recalc();
+  const b=$("#deeper"),left=cur.chunks.length-cur.shown;
+  if(left<=0)b.remove();else b.textContent="Keep reading ("+left+" more)";
 }
 function finish(action){
   if(!cur)return;
   let a=action;
   if(a==="done"&&dwell<expected*0.4)a="skimmed";
-  events.push({t:Date.now(),topic:cur.topic,title:cur.heading,ms:Math.round(dwell),action:a,exp:expected});
+  events.push({t:Date.now(),topic:cur.topic,title:cur.heading,ms:Math.round(dwell),action:a,exp:expected,depth:cur.shown||0,parts:(cur.chunks||[]).length});
   seen.push(cur.title);save("ff_events",events);save("ff_seen",seen);
   nextCard();
 }
@@ -108,7 +179,7 @@ function feedHTML(){
   let card;
   if(loading)card='<div class="card err muted">Finding something worth reading…</div>';
   else if(!cur)card='<div class="card err muted">Pick at least one topic above to start your feed.</div>';
-  else card=`<article class="card"><p class="topic">${TOPICS[cur.topic].name}</p><h2>${esc(cur.heading)}</h2><p class="desc">${esc(cur.desc)}</p><p class="body">${esc(cur.text)}</p><a class="src" href="${cur.url}" target="_blank" rel="noopener">Read the full article on Wikipedia</a>
+  else card=`<article class="card"><p class="topic">${TOPICS[cur.topic].name}</p><h2>${esc(cur.heading)}</h2><p class="desc">${esc(cur.desc)}</p>${paras(cur.intro)}<div id="more">${cur.chunks.slice(0,cur.shown).map(chunkHTML).join("")}</div>${cur.shown<cur.chunks.length?`<button class="btn deeper" id="deeper">Keep reading (${cur.chunks.length-cur.shown} more)</button>`:""}<a class="src" href="${cur.url}" target="_blank" rel="noopener">Read the full article on Wikipedia</a>
   <div class="bar"><svg class="ring" id="ring" viewBox="0 0 56 56" role="img" aria-label="Time on this card"><circle class="t" cx="28" cy="28" r="23"/><circle class="p" id="arc" cx="28" cy="28" r="23" transform="rotate(-90 28 28)" stroke-dasharray="144.5" stroke-dashoffset="144.5"/><text id="sec" x="28" y="33" text-anchor="middle">0s</text></svg><div class="hint">The ring fills as you spend time reading. It only counts while this screen is open.</div></div>
   <div class="btns"><button class="btn" id="skip">Skip</button><button class="btn main" id="done">Finished</button></div></article>`;
   return `<h1>Focus Feed</h1><div class="chips" role="group" aria-label="Topics">${chips}</div>${card}`;
@@ -119,7 +190,7 @@ function bindFeed(){
     const k=b.dataset.k;active=active.includes(k)?active.filter(x=>x!==k):[...active,k];save("ff_active",active);
     buildQueue();cur=null;active.length?nextCard():render();
   });
-  const s=$("#skip"),d=$("#done");if(s)s.onclick=()=>finish("skipped");if(d)d.onclick=()=>finish("done");
+  const s=$("#skip"),d=$("#done"),m=$("#deeper");if(m)m.onclick=goDeeper;if(s)s.onclick=()=>finish("skipped");if(d)d.onclick=()=>finish("done");
 }
 setInterval(()=>{
   const now=performance.now();
@@ -132,13 +203,13 @@ function statsHTML(){
   if(!events.length)return '<h1>My focus</h1><div class="card err muted">Nothing tracked yet. Read a few cards and your patterns will show up here.</div>';
   const n=events.length,avg=events.reduce((a,e)=>a+e.ms,0)/n/1000;
   const fin=events.filter(e=>e.action==="done").length,skim=events.filter(e=>e.action==="skimmed").length,skp=events.filter(e=>e.action==="skipped").length;
-  const longest=Math.max(...events.map(e=>e.ms))/1000;
+  const deep=Math.round(100*events.filter(e=>(e.depth||0)>0).length/n);const longest=Math.max(...events.map(e=>e.ms))/1000;
   const byTopic=Object.entries(TOPICS).map(([k,v])=>{const ev=events.filter(e=>e.topic===k);return ev.length?`<div class="row"><span>${v.name}</span><span class="muted">${ev.length} cards · avg ${Math.round(ev.reduce((a,e)=>a+e.ms,0)/ev.length/1000)}s · ${Math.round(100*ev.filter(e=>e.action==="done").length/ev.length)}% finished</span></div>`:""}).join("");
   const parts=[["Early morning",5,9],["Late morning",9,12],["Afternoon",12,17],["Evening",17,22],["Night",22,29]];
   const byPart=parts.map(([nm,a,b])=>{const ev=events.filter(e=>{let h=new Date(e.t).getHours();if(h<5)h+=24;return h>=a&&h<b});return ev.length?`<div class="row"><span>${nm}</span><span class="muted">${ev.length} cards · ${Math.round(100*ev.filter(e=>e.action==="done").length/ev.length)}% finished</span></div>`:""}).join("");
   const recent=events.slice(-6).reverse().map(e=>`<div class="row"><span>${esc(e.title)}</span><span class="muted">${e.action} · ${Math.round(e.ms/1000)}s</span></div>`).join("");
   return `<h1>My focus</h1><div class="grid"><div class="stat"><b>${n}</b><span>cards seen</span></div><div class="stat"><b>${Math.round(avg)}s</b><span>average time per card</span></div><div class="stat"><b>${Math.round(100*fin/n)}%</b><span>finished (${skim} skimmed, ${skp} skipped)</span></div><div class="stat"><b>${Math.round(longest)}s</b><span>longest single focus</span></div></div>
-  <h3>By topic</h3>${byTopic}<h3>By time of day</h3>${byPart}<h3>Recent</h3>${recent}
+  <p class="muted">You kept reading past the intro on ${deep}% of cards.</p><h3>By topic</h3>${byTopic}<h3>By time of day</h3>${byPart}<h3>Recent</h3>${recent}
   <p class="muted" style="font-size:.85rem;margin-top:20px">Everything is stored only on this phone, in this browser.</p>`;
 }
 $("#tab-feed").onclick=()=>{view="feed";last=performance.now();render()};
