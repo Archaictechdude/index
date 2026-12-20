@@ -26,6 +26,8 @@ h1{font:600 1.35rem Georgia,"Times New Roman",serif;margin:8px 0 12px}
 .fig{margin:0 0 16px}
 .fig img{width:100%;height:auto;max-height:340px;object-fit:cover;border-radius:10px;display:block;background:var(--line)}
 .fig figcaption{color:var(--mute);font-size:.85rem;margin-top:6px}
+.study{margin:14px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;font-size:.9rem}
+.study a{color:var(--accent)}
 .bar{display:flex;align-items:center;gap:14px;margin-top:18px}
 .ring{width:56px;height:56px;flex:none}
 .ring circle{fill:none;stroke-width:5}
@@ -58,22 +60,26 @@ h3{font:600 1.05rem Georgia,serif;margin:20px 0 6px}
 <nav role="tablist" aria-label="Sections">
   <button role="tab" id="tab-feed" aria-selected="true">Feed</button>
   <button role="tab" id="tab-stats" aria-selected="false">My focus</button>
+  <button role="tab" id="tab-study" aria-selected="false">Study path</button>
 </nav>
 <script>
 const TOPICS={
   thoughts:{name:"Thought control",titles:["Metacognition","Cognitive restructuring","Cognitive distortion","Mindfulness","Rumination (psychology)","Cognitive behavioral therapy","Acceptance and commitment therapy","Emotion regulation","Stoicism","Meditation","Attentional control","Automatic negative thoughts","Thought suppression","Cognitive flexibility"]},
   curiosity:{name:"Curiosity",titles:["Curiosity","Intrinsic motivation","Flow (psychology)","Openness to experience","Socratic method","Neuroplasticity","Play (activity)","Wonder (emotion)","Learning","Beginner's mind","Mindset","Exploration","Information gap theory"]},
-  self:{name:"Self-image",titles:["Self-image","Self-esteem","Self-compassion","Self-efficacy","Self-concept","Impostor syndrome","Positive psychology","Self-determination theory","Locus of control","Self-affirmation","Character strengths and virtues","Self-perception theory"]}
+  self:{name:"Self-image",titles:["Self-image","Self-esteem","Self-compassion","Self-efficacy","Self-concept","Impostor syndrome","Positive psychology","Self-determination theory","Locus of control","Self-affirmation","Character strengths and virtues","Self-perception theory"]},
+  it:{name:"Azure & Fortinet",titles:["Microsoft Azure","Cloud computing","Microsoft Entra ID","Virtual private network","IPsec","Firewall (computing)","Next-generation firewall","Intrusion detection system","Fortinet","Zero trust security model","SD-WAN","Software-defined networking","Role-based access control","Infrastructure as code","Domain Name System","Transport Layer Security","Public key infrastructure","Virtual machine","Serverless computing","Load balancing (computing)","Network security","Security information and event management","Multi-factor authentication","Border Gateway Protocol","OSI model","Subnetwork","Network address translation","Virtual LAN","Active Directory","PowerShell","Kubernetes","Identity management"]}
 };
 const Q={
   thoughts:["cognitive restructuring","metacognition","rumination psychology","mindfulness techniques","cognitive bias","emotion regulation","stoic philosophy","attention control","cognitive behavioral therapy"],
   curiosity:["curiosity psychology","intrinsic motivation","creativity","learning theory","scientific method","sense of wonder","exploration","play psychology","critical thinking"],
-  self:["self-esteem","self-compassion","self-efficacy","identity psychology","resilience psychology","growth mindset","personal values","self-concept","positive psychology"]
+  self:["self-esteem","self-compassion","self-efficacy","identity psychology","resilience psychology","growth mindset","personal values","self-concept","positive psychology"],
+  it:["Microsoft Azure","cloud computing architecture","network security","firewall","virtual private network","identity and access management","zero trust security","software-defined networking","Fortinet","network protocols"]
 };
 const $=s=>document.querySelector(s);
 const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 let events=load("ff_events",[]),seen=load("ff_seen",[]),active=load("ff_active",Object.keys(TOPICS));
+if(!load("ff_it_added",false)){if(!active.includes("it"))active.push("it");save("ff_active",active);save("ff_it_added",true)}
 let queue=[],cur=null,dwell=0,last=performance.now(),expected=20000,view="feed",loading=false;
 
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
@@ -87,6 +93,7 @@ const SKIP=/^(See also|References|External links|Further reading|Notes|Bibliogra
 const API="https://en.wikipedia.org/w/api.php?format=json&origin=*&";
 const paras=t=>t.split(/\n+/).map(x=>x.trim()).filter(Boolean).map(p=>`<p class="body">${esc(p)}</p>`).join("");
 const figHTML=o=>`<figure class="fig"><img src="${esc(o.src)}" alt="${esc(o.cap)}" loading="lazy" onerror="this.closest('figure').remove()"><figcaption>${esc(o.cap)}</figcaption></figure>`;
+const studyHTML=c=>`<div class="study"><b>Study this topic</b><br><a href="https://learn.microsoft.com/en-us/search/?terms=${encodeURIComponent(c.heading)}" target="_blank" rel="noopener">Search Microsoft Learn</a> · <a href="https://training.fortinet.com/local/library/" target="_blank" rel="noopener">Fortinet Training library</a></div>`;
 const chunkHTML=c=>(c.h?`<h4 class="sec">${esc(c.h)}</h4>`:"")+paras(c.t)+(c.img?figHTML(c.img):"");
 function parseArticle(txt){
   const secs=[];let h="",buf=[];
@@ -180,15 +187,16 @@ function finish(action){
 }
 function render(){
   document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b.id==="tab-"+view));
-  $("#app").innerHTML=view==="feed"?feedHTML():statsHTML();
+  $("#app").innerHTML=view==="feed"?feedHTML():view==="stats"?statsHTML():pathHTML();
   if(view==="feed")bindFeed();
+  if(view==="study")document.querySelectorAll("input[data-id]").forEach(c=>c.onchange=()=>{const d=load("ff_path",{});d[c.dataset.id]=c.checked;save("ff_path",d)});
 }
 function feedHTML(){
   const chips=Object.entries(TOPICS).map(([k,v])=>`<button class="chip" data-k="${k}" aria-pressed="${active.includes(k)}">${v.name}</button>`).join("");
   let card;
   if(loading)card='<div class="card err muted">Finding something worth reading…</div>';
   else if(!cur)card='<div class="card err muted">Pick at least one topic above to start your feed.</div>';
-  else card=`<article class="card"><p class="topic">${TOPICS[cur.topic].name}</p><h2>${esc(cur.heading)}</h2><p class="desc">${esc(cur.desc)}</p>${cur.lead?figHTML(cur.lead):""}${paras(cur.intro)}<div id="more">${cur.chunks.slice(0,cur.shown).map(chunkHTML).join("")}</div>${cur.shown<cur.chunks.length?`<button class="btn deeper" id="deeper">Keep reading (${cur.chunks.length-cur.shown} more)</button>`:""}<a class="src" href="${cur.url}" target="_blank" rel="noopener">Read the full article on Wikipedia</a><p class="muted" style="font-size:.8rem;margin:6px 0 0">Images come from Wikimedia and are openly licensed. Credits are on the article page.</p>
+  else card=`<article class="card"><p class="topic">${TOPICS[cur.topic].name}</p><h2>${esc(cur.heading)}</h2><p class="desc">${esc(cur.desc)}</p>${cur.lead?figHTML(cur.lead):""}${paras(cur.intro)}<div id="more">${cur.chunks.slice(0,cur.shown).map(chunkHTML).join("")}</div>${cur.shown<cur.chunks.length?`<button class="btn deeper" id="deeper">Keep reading (${cur.chunks.length-cur.shown} more)</button>`:""}<a class="src" href="${cur.url}" target="_blank" rel="noopener">Read the full article on Wikipedia</a><p class="muted" style="font-size:.8rem;margin:6px 0 0">Images come from Wikimedia and are openly licensed. Credits are on the article page.</p>${cur.topic==="it"?studyHTML(cur):""}
   <div class="bar"><svg class="ring" id="ring" viewBox="0 0 56 56" role="img" aria-label="Time on this card"><circle class="t" cx="28" cy="28" r="23"/><circle class="p" id="arc" cx="28" cy="28" r="23" transform="rotate(-90 28 28)" stroke-dasharray="144.5" stroke-dashoffset="144.5"/><text id="sec" x="28" y="33" text-anchor="middle">0s</text></svg><div class="hint">The ring fills as you spend time reading. It only counts while this screen is open.</div></div>
   <div class="btns"><button class="btn" id="skip">Skip</button><button class="btn main" id="done">Finished</button></div></article>`;
   return `<h1>Focus Feed</h1><div class="chips" role="group" aria-label="Topics">${chips}</div>${card}`;
@@ -208,6 +216,23 @@ setInterval(()=>{
   const arc=$("#arc");if(arc){const p=Math.min(1,dwell/expected);arc.setAttribute("stroke-dashoffset",144.5*(1-p));$("#ring").classList.toggle("full",p>=1);$("#sec").textContent=Math.round(dwell/1000)+"s"}
 },250);
 
+
+const PATH=[
+ {g:"Microsoft Azure",items:[
+  {id:"az900",n:"AZ-900 Azure Fundamentals",d:"Cloud concepts and core Azure services. The best first step.",u:"https://learn.microsoft.com/certifications/exams/az-900"},
+  {id:"sc900",n:"SC-900 Security, Compliance, and Identity Fundamentals",d:"Optional, but it pairs well with the Fortinet security topics.",u:"https://learn.microsoft.com/certifications/exams/sc-900"},
+  {id:"az104",n:"AZ-104 Azure Administrator",d:"Hands-on administration. The main career-level target.",u:"https://learn.microsoft.com/certifications/exams/az-104"}]},
+ {g:"Fortinet",items:[
+  {id:"fcf",n:"FCF Fundamentals",d:"Free self-paced training on cybersecurity and cloud basics.",u:"https://www.fortinet.com/nse-training"},
+  {id:"fca",n:"FCA Associate",d:"Next-generation firewall concepts and FortiGate basics.",u:"https://www.fortinet.com/nse-training"},
+  {id:"fcp",n:"FCP Network Security",d:"FortiGate administration. The main career-level target.",u:"https://www.fortinet.com/nse-training"}]}
+];
+function pathHTML(){
+  const done=load("ff_path",{}),n=events.filter(e=>e.topic==="it").length;
+  return `<h1>Study path</h1><p class="muted">A suggested order, so you always know the next step. Tick items off as you finish them. Small wins count.</p>`
+  +PATH.map(g=>`<h3>${g.g}</h3>`+g.items.map(i=>`<div class="row" style="align-items:flex-start"><label style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" data-id="${i.id}" ${done[i.id]?"checked":""} style="width:22px;height:22px;margin-top:2px;flex:none"><span><b>${i.n}</b><br><span class="muted">${i.d}</span></span></label><a class="src" href="${i.u}" target="_blank" rel="noopener">Open</a></div>`).join("")).join("")
+  +`<p class="muted" style="margin-top:16px">Azure and Fortinet cards read so far: <b>${n}</b></p><p class="muted" style="font-size:.85rem">Both vendors change exam and course names often, and Fortinet revised its certification program in 2026. Confirm current details on Microsoft Learn and the Fortinet Training Institute before booking anything. The learning material is free on both sites, but exams cost money.</p>`;
+}
 function statsHTML(){
   if(!events.length)return '<h1>My focus</h1><div class="card err muted">Nothing tracked yet. Read a few cards and your patterns will show up here.</div>';
   const n=events.length,avg=events.reduce((a,e)=>a+e.ms,0)/n/1000;
@@ -223,6 +248,7 @@ function statsHTML(){
 }
 $("#tab-feed").onclick=()=>{view="feed";last=performance.now();render()};
 $("#tab-stats").onclick=()=>{view="stats";render()};
+$("#tab-study").onclick=()=>{view="study";render()};
 
 // installable manifest
 try{
