@@ -23,6 +23,9 @@ h1{font:600 1.35rem Georgia,"Times New Roman",serif;margin:8px 0 12px}
 .src{color:var(--accent);font-size:.9rem}
 .sec{font:600 1.15rem Georgia,"Times New Roman",serif;margin:20px 0 6px;color:var(--accent)}
 .deeper{width:100%;margin:4px 0 14px}
+.fig{margin:0 0 16px}
+.fig img{width:100%;height:auto;max-height:340px;object-fit:cover;border-radius:10px;display:block;background:var(--line)}
+.fig figcaption{color:var(--mute);font-size:.85rem;margin-top:6px}
 .bar{display:flex;align-items:center;gap:14px;margin-top:18px}
 .ring{width:56px;height:56px;flex:none}
 .ring circle{fill:none;stroke-width:5}
@@ -83,7 +86,8 @@ function buildQueue(){
 const SKIP=/^(See also|References|External links|Further reading|Notes|Bibliography|Sources|Citations|Footnotes)$/i;
 const API="https://en.wikipedia.org/w/api.php?format=json&origin=*&";
 const paras=t=>t.split(/\n+/).map(x=>x.trim()).filter(Boolean).map(p=>`<p class="body">${esc(p)}</p>`).join("");
-const chunkHTML=c=>(c.h?`<h4 class="sec">${esc(c.h)}</h4>`:"")+paras(c.t);
+const figHTML=o=>`<figure class="fig"><img src="${esc(o.src)}" alt="${esc(o.cap)}" loading="lazy" onerror="this.closest('figure').remove()"><figcaption>${esc(o.cap)}</figcaption></figure>`;
+const chunkHTML=c=>(c.h?`<h4 class="sec">${esc(c.h)}</h4>`:"")+paras(c.t)+(c.img?figHTML(c.img):"");
 function parseArticle(txt){
   const secs=[];let h="",buf=[];
   const push=()=>{const t=buf.join("\n").trim();if(t)secs.push({h,t});buf=[]};
@@ -138,16 +142,21 @@ async function nextCard(){
       if(++tries>25){showErr(null);return}
       it=queue.shift();
       const enc=encodeURIComponent(it.title.replace(/ /g,"_"));
-      const [s,a]=await Promise.all([
+      const [s,a,ml]=await Promise.all([
         fetch("https://en.wikipedia.org/api/rest_v1/page/summary/"+enc).then(r=>r.ok?r.json():null),
-        fetch(API+"action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&titles="+encodeURIComponent(it.title)).then(r=>r.json()).catch(()=>null)
+        fetch(API+"action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&titles="+encodeURIComponent(it.title)).then(r=>r.json()).catch(()=>null),
+        fetch("https://en.wikipedia.org/api/rest_v1/page/media-list/"+enc).then(r=>r.ok?r.json():null).catch(()=>null)
       ]);
       if(!s||!s.extract||s.type==="disambiguation")continue;
       let secs=[];
       try{secs=parseArticle(Object.values(a.query.pages)[0].extract||"")}catch(e){}
       const chunks=chunkify(secs);
+      let lead=null;
+      if(s.thumbnail&&s.thumbnail.source)lead={src:s.thumbnail.source.replace(/\/\d+px-/,"/500px-"),cap:s.description||s.title};
+      const leadName=s.originalimage?decodeURIComponent(s.originalimage.source.split("/").pop()):"";
+      try{((ml&&ml.items)||[]).filter(i=>i.type==="image"&&i.caption&&i.caption.text&&i.caption.text.length>12&&i.srcset&&i.srcset.length&&!/\.svg/i.test(i.srcset[0].src)&&(i.title||"").replace(/^File:/,"").replace(/ /g,"_")!==leadName).slice(0,chunks.length).forEach((i,n)=>{chunks[n].img={src:i.srcset[i.srcset.length-1].src.replace(/^\/\//,"https://"),cap:i.caption.text}})}catch(e){}
       if(!chunks.length&&s.extract.length<350)continue;
-      cur={...it,heading:s.title,desc:s.description||"",intro:introOf(secs,s.extract),chunks,shown:0,
+      cur={...it,heading:s.title,desc:s.description||"",intro:introOf(secs,s.extract),chunks,lead,shown:0,
         url:s.content_urls&&s.content_urls.desktop?s.content_urls.desktop.page:"https://en.wikipedia.org/wiki/"+enc};
       recalc();dwell=0;last=performance.now();loading=false;render();return;
     }catch(e){showErr(it);return}
@@ -179,7 +188,7 @@ function feedHTML(){
   let card;
   if(loading)card='<div class="card err muted">Finding something worth reading…</div>';
   else if(!cur)card='<div class="card err muted">Pick at least one topic above to start your feed.</div>';
-  else card=`<article class="card"><p class="topic">${TOPICS[cur.topic].name}</p><h2>${esc(cur.heading)}</h2><p class="desc">${esc(cur.desc)}</p>${paras(cur.intro)}<div id="more">${cur.chunks.slice(0,cur.shown).map(chunkHTML).join("")}</div>${cur.shown<cur.chunks.length?`<button class="btn deeper" id="deeper">Keep reading (${cur.chunks.length-cur.shown} more)</button>`:""}<a class="src" href="${cur.url}" target="_blank" rel="noopener">Read the full article on Wikipedia</a>
+  else card=`<article class="card"><p class="topic">${TOPICS[cur.topic].name}</p><h2>${esc(cur.heading)}</h2><p class="desc">${esc(cur.desc)}</p>${cur.lead?figHTML(cur.lead):""}${paras(cur.intro)}<div id="more">${cur.chunks.slice(0,cur.shown).map(chunkHTML).join("")}</div>${cur.shown<cur.chunks.length?`<button class="btn deeper" id="deeper">Keep reading (${cur.chunks.length-cur.shown} more)</button>`:""}<a class="src" href="${cur.url}" target="_blank" rel="noopener">Read the full article on Wikipedia</a><p class="muted" style="font-size:.8rem;margin:6px 0 0">Images come from Wikimedia and are openly licensed. Credits are on the article page.</p>
   <div class="bar"><svg class="ring" id="ring" viewBox="0 0 56 56" role="img" aria-label="Time on this card"><circle class="t" cx="28" cy="28" r="23"/><circle class="p" id="arc" cx="28" cy="28" r="23" transform="rotate(-90 28 28)" stroke-dasharray="144.5" stroke-dashoffset="144.5"/><text id="sec" x="28" y="33" text-anchor="middle">0s</text></svg><div class="hint">The ring fills as you spend time reading. It only counts while this screen is open.</div></div>
   <div class="btns"><button class="btn" id="skip">Skip</button><button class="btn main" id="done">Finished</button></div></article>`;
   return `<h1>Focus Feed</h1><div class="chips" role="group" aria-label="Topics">${chips}</div>${card}`;
